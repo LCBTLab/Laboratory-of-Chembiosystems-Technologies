@@ -1,6 +1,6 @@
-import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { database } from './database.mjs';
+import { escape, row, publication } from '../site/assets/publication.js';
 
 const root = new URL('../', import.meta.url);
 const archive = JSON.parse(await readFile(new URL('content/lab.json', root)));
@@ -10,9 +10,6 @@ const lab = 'Laboratory of ChemBiosystems and Technologies';
 const links = [['/research/', 'Research'], ['/publications/', 'Publications'], ['/team/', 'People'], ['/news/', 'News'], ['/gallery/', 'Gallery']];
 const address = 'School of Biochemical Engineering<br>IIT (BHU) Varanasi, Uttar Pradesh 221005';
 
-const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
-  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-})[char]);
 const safeLink = value => {
   try {
     const url = new URL(value);
@@ -44,7 +41,9 @@ function shell(page, title, description, body) {
     escape(fullTitle) + '</title><meta name="description" content="' + escape(description) +
     '"><meta name="theme-color" content="#18251d"><meta property="og:type" content="website"><meta property="og:title" content="' +
     escape(fullTitle) + '"><meta property="og:description" content="' + escape(description) +
-    '"><link rel="icon" href="/assets/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/style.css"><script src="/assets/site.js" defer></script></head><body>' +
+    '">' + (liveCatalog ? '<meta name="publications-live" content="true">' : '') +
+    (apiOrigin ? '<meta name="publications-api-origin" content="' + escape(apiOrigin) + '">' : '') +
+    '<link rel="icon" href="/assets/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/style.css"><script src="/assets/site.js" type="module"></script></head><body>' +
     '<a class="skip" href="#content">Skip to content</a><header class="header"><div class="wrap top">' + brand +
     '<nav aria-label="Primary">' + navigation(page) + '</nav><a class="visit" href="/contact/">Get in touch</a></div></header><main id="content">' +
     body + '</main><footer><div class="wrap footer"><div>' + brand + '<p>' + lab + '</p></div><div><p>' + address +
@@ -54,28 +53,12 @@ function intro(label, title, description) {
   return '<section class="intro"><div class="wrap"><p class="eyebrow">' + label + '</p><h1>' + title + '</h1><p class="lede">' + description + '</p></div></section>';
 }
 const listing = (body, extra = '') => '<section class="wrap listing ' + extra + '">' + body + '</section>';
-function row({meta, title, copy, action, group, keywords}) {
-  return '<article class="row"' + (group !== undefined ? ' data-group="' + escape(group) + '" data-keywords="' + escape(keywords?.join(' ')) + '"' : '') + '><p class="row-meta">' + meta +
-    '</p><div><h3>' + escape(title) + '</h3>' + (copy ? '<p>' + copy + '</p>' : '') + '</div>' + (action || '') + '</article>';
-}
-function publication(paper, searchable = true) {
-  const doi = String(paper.doi ?? '').trim().replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '');
-  const href = /^10\.\d{4,}\/\S+$/i.test(doi) ? 'https://doi.org/' + escape(doi) : '';
-  const citation = [paper.journal, paper.volume, paper.pages].filter(Boolean).map(escape).join(' · ');
-  return row({
-    meta: escape(paper.year) + '<span>' + escape(paper.category) + '</span>',
-    title: paper.title, copy: citation + '<br>' + paper.authors.map(escape).join(', '),
-    action: href ? '<a class="text-link paper-link" href="' + href + '" aria-label="' +
-      escape('Read paper: ' + paper.title) + '">Read paper</a>' : '',
-    group: searchable ? paper.year : undefined, keywords: paper.keywords
-  });
-}
 function searchList(items, label, choices = [], choiceLabel = '') {
-  const select = choices.length ? '<label>' + choiceLabel + '<select><option value="">All ' +
+  const select = choiceLabel ? '<label>' + choiceLabel + '<select><option value="">All ' +
     choiceLabel.toLowerCase() + 's</option>' + choices.map(value => '<option>' + escape(value) + '</option>').join('') + '</select></label>' : '';
-  return '<div data-filter><div class="filters" hidden><label>' + label +
+  return '<div data-filter><p class="catalog-state" role="status" hidden></p><div class="filters" hidden><label>' + label +
     '<input type="search" placeholder="Search by keyword"></label>' + select +
-    '</div><p class="result-count" role="status"></p><div>' + items +
+    '</div><p class="result-count" role="status"></p><div data-publication-list>' + items +
     '</div><p class="empty" hidden>No matching records.</p></div>';
 }
 function person(p) {
@@ -93,17 +76,14 @@ const principal = '<div class="principal"><div><p class="eyebrow">Principal inve
   '<p>Associate Professor, School of Biochemical Engineering</p><a class="text-link" href="' + institute + '">IIT (BHU) faculty profile</a></div>' +
   photo('https://www.iitbhu.ac.in/sites/default/files/styles/medium/public/pictures/2022-11/WhatsApp%20Image%202022-10-28%20at%201.30.17%20PM.jpeg?itok=4pE8AbrA', '') + '</div>';
 
-let papers = archive.publications;
-if (process.env.DATABASE_URL) {
-  const client = await database();
-  try {
-    await client.connect();
-    ({ rows: papers } = await client.query('SELECT id, title, authors, journal, year, category, doi, volume, pages, keywords FROM publications ORDER BY year DESC, id DESC'));
-    if (papers.length === 0) throw new Error('Publications table is empty. Run npm run db:seed.');
-  } finally {
-    await client.end();
-  }
+const rawApiOrigin = process.env.PUBLICATIONS_API_ORIGIN?.trim();
+const apiOrigin = rawApiOrigin ? new URL(rawApiOrigin).origin : '';
+if (rawApiOrigin && (!apiOrigin.startsWith('https://') || rawApiOrigin.replace(/\/$/, '') !== apiOrigin)) {
+  throw new Error('PUBLICATIONS_API_ORIGIN must be an HTTPS origin without a path.');
 }
+const buildCms = process.env.BUILD_CMS === '1';
+const liveCatalog = buildCms || Boolean(apiOrigin);
+const papers = liveCatalog ? [] : archive.publications;
 papers.sort((a, b) => b.year - a.year || b.id - a.id);
 
 const pages = new Map();
@@ -118,7 +98,7 @@ page('/', lab, 'A sustainable materials and biochemical engineering research lab
   '</div></div><div class="wrap hero-caption">Cellulose-inspired material illustration</div></section>' +
   '<section class="wrap focus"><div class="heading-row"><div><p class="eyebrow">Research at LCBT</p><h2>What we work on</h2></div><a class="text-link" href="/research/">Research projects</a></div><div class="themes">' +
   themes + '</div></section><section class="paper-section"><div class="wrap focus"><div class="heading-row"><div><p class="eyebrow">Research archive</p><h2>Selected publications</h2></div>' +
-  '<a class="text-link" href="/publications/">Browse all publications</a></div>' + papers.slice(0, 3).map(p => publication(p, false)).join('') + '</div></section>' +
+  '<a class="text-link" href="/publications/">Browse all publications</a></div>' + '<div data-publication-featured>' + papers.slice(0, 3).map(p => publication(p, false)).join('') + '</div></div></section>' +
   '<section class="wrap focus team-feature"><figure>' + photo('/assets/team-2024.webp', 'LCBT lab members together in June 2024') +
   '<figcaption>Lab gathering · June 2024</figcaption></figure><div><p class="eyebrow">The lab</p><h2>Meet the people behind the work.</h2><p>LCBT is based in the School of Biochemical Engineering at IIT (BHU) Varanasi.</p>' +
   button('/team/', 'Meet the team') + '</div></section>');
@@ -180,9 +160,21 @@ page('/gallery/', 'Gallery', 'Photographs from LCBT lab gatherings, events, and 
       escape('Open photo: ' + item.title) + '">' + photo(item.image, '') + '</a><figcaption>' + escape(item.title) + '</figcaption></figure>').join('') +
     '</div><dialog aria-label="Lab photograph"><form method="dialog"><button aria-label="Close photo">Close</button></form><img alt=""><p></p></dialog>'));
 
+if (buildCms) {
+  page('/admin/', 'Publication CMS', 'Manage LCBT publications.',
+    intro('Lab administration', 'Publication CMS', 'Add, edit, and remove publications from the lab catalog.') +
+    listing(await readFile(new URL('server/admin.html', root), 'utf8')));
+}
+
 const output = new URL('dist/', root);
 await mkdir(output, { recursive: true });
+if (!buildCms) await rm(new URL('admin/index.html', output), { force: true });
 await cp(fileURLToPath(new URL('site/', root)), fileURLToPath(output), { recursive: true });
+if (apiOrigin) {
+  const headers = await readFile(new URL('_headers', output), 'utf8');
+  await writeFile(new URL('_headers', output), headers.replace("default-src 'self';", "default-src 'self'; connect-src 'self' " + apiOrigin + ";"));
+}
+
 for (const [path, html] of pages) {
   const dir = new URL('.' + path, output);
   await mkdir(dir, { recursive: true });
@@ -190,5 +182,4 @@ for (const [path, html] of pages) {
 }
 await writeFile(new URL('404.html', output), shell('/404/', 'Page not found', 'Page not found.',
   intro('LCBT', 'Page not found', 'The page may have moved.') + listing(button('/', 'Return home'))));
-console.log('Built ' + pages.size + ' pages and 404.html with ' + papers.length + ' publications (' +
-  (process.env.DATABASE_URL ? 'PostgreSQL' : 'repository snapshot') + ').');
+console.log('Built ' + pages.size + ' pages and 404.html with ' + (liveCatalog ? 'the live publication API' : papers.length + ' archived publications') + '.');

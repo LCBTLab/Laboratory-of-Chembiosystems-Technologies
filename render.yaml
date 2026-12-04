@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: lcbt-publications-api
+    runtime: node
+    region: oregon
+    plan: free
+    buildCommand: npm install --omit=dev && BUILD_CMS=1 npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: CMS_ADMIN_PASSWORD
+        generateValue: true
+      - key: PUBLIC_SITE_ORIGINS
+        value: https://lcbtiitbhu.netlify.app

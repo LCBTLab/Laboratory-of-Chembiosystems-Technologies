@@ -1,0 +1,29 @@
+<div class="cms">
+  <p id="cms-status" class="catalog-state" role="status">Checking your session…</p>
+  <form id="cms-login" hidden>
+    <label>CMS password<input name="password" type="password" required autocomplete="current-password" maxlength="512"></label>
+    <button class="button" type="submit">Sign in</button>
+  </form>
+  <div id="cms-editor" hidden>
+    <button id="cms-logout" class="text-link cms-link" type="button">Sign out</button>
+    <form id="cms-paper">
+      <label>Publication<select id="cms-select"><option value="">Add a new publication</option></select></label>
+      <div class="cms-grid">
+        <label class="cms-full">Title<input name="title" required maxlength="1000"></label>
+        <label>Journal<input name="journal" required maxlength="300"></label>
+        <label>Year<input name="year" type="number" required min="1900" max="2100"></label>
+        <label>Category<input name="category" required maxlength="200"></label>
+        <label>DOI<input name="doi" maxlength="500"></label>
+        <label>Volume<input name="volume" maxlength="100"></label>
+        <label>Pages<input name="pages" maxlength="100"></label>
+        <label>Authors (one per line)<textarea name="authors" rows="4" required maxlength="22000"></textarea></label>
+        <label>Keywords (one per line)<textarea name="keywords" rows="4" maxlength="22000"></textarea></label>
+      </div>
+      <div class="button-row">
+        <button type="submit" class="button" id="cms-save">Add publication</button>
+        <button type="button" class="text-link cms-link" id="cms-delete" hidden>Delete publication</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script type="module" src="/assets/admin.js"></script>
